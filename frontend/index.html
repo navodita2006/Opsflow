@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpsFlow — Expense & Approval Workflow</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182033;
+      --text: #e6edf7;
+      --muted: #94a3b8;
+      --border: #263248;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 18px 60px; }
+    .top {
+      display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 24px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .stat .label { font-size: 12px; color: var(--muted); }
+    .stat .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+    }
+    button {
+      padding: 9px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: var(--accent);
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.ghost { background: transparent; border-color: var(--border); color: var(--text); }
+    button.ok { background: var(--ok); color: #052e16; }
+    button.bad { background: var(--bad); color: white; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab { background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); }
+    .tab.active { background: var(--accent); color: white; border-color: var(--accent); }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      text-transform: uppercase;
+    }
+    .pending { background: rgba(245,158,11,.18); color: #fbbf24; }
+    .approved { background: rgba(16,185,129,.18); color: #34d399; }
+    .rejected { background: rgba(239,68,68,.18); color: #f87171; }
+    .expense-item {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+    .expense-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+    .audit { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--muted); }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; max-width: 380px;
+      background: var(--panel-2); border: 1px solid var(--accent); color: var(--text);
+      padding: 12px 14px; border-radius: 10px; font-size: 13px; display: none; z-index: 50;
+    }
+    .hidden { display: none; }
+    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>OpsFlow</h1>
+        <div class="sub">Expense & Approval Workflow • RBAC, multi-currency FX snapshot, audit trail & CSV export</div>
+      </div>
+      <div class="row" style="min-width: 280px;">
+        <input id="apiUrl" value="http://127.0.0.1:8000" title="Backend API URL" />
+        <button id="logoutBtn" class="ghost hidden" onclick="logout()">Logout</button>
+      </div>
+    </div>
+
+    <!-- AUTH CARD -->
+    <div id="authSection" class="card" style="max-width: 520px; margin: 24px auto;">
+      <div class="tabs">
+        <button id="tabLogin" class="tab active" onclick="switchAuthTab('login')">Login</button>
+        <button id="tabRegister" class="tab" onclick="switchAuthTab('register')">Register</button>
+      </div>
+
+      <form id="loginForm" onsubmit="handleLogin(event)">
+        <div style="margin-bottom:10px;">
+          <label>Email</label>
+          <input id="loginEmail" type="email" required placeholder="employee@opsflow.local" />
+        </div>
+        <div style="margin-bottom:12px;">
+          <label>Password</label>
+          <input id="loginPassword" type="password" required placeholder="••••••••" />
+        </div>
+        <button type="submit" style="width:100%;">Sign In</button>
+      </form>
+
+      <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
+        <div style="margin-bottom:10px;">
+          <label>Full Name</label>
+          <input id="regName" required placeholder="Alex Rivera" />
+        </div>
+        <div style="margin-bottom:10px;">
+          <label>Email</label>
+          <input id="regEmail" type="email" required placeholder="alex@company.com" />
+        </div>
+        <div style="margin-bottom:12px;">
+          <label>Password (min 6 chars)</label>
+          <input id="regPassword" type="password" minlength="6" required />
+        </div>
+        <div class="sub" style="margin-bottom:12px;">
+          Public sign-up creates an <strong>Employee</strong> account. Managers promote roles via <code>PATCH /users/{id}/role</code> or seeded credentials.
+        </div>
+        <button type="submit" style="width:100%;">Create Employee Account</button>
+      </form>
+    </div>
+
+    <!-- APP SECTION -->
+    <div id="appSection" class="hidden">
+      <div class="card row" style="justify-content: space-between;">
+        <div>
+          Signed in as <strong id="userName"></strong> (<span id="userEmail"></span>)
+        </div>
+        <span id="userRoleBadge" class="badge pending"></span>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="label">Pending (Base)</div><div class="val" id="pendingStat">0</div></div>
+        <div class="stat"><div class="label">Approved (Base)</div><div class="val" id="approvedStat">0</div></div>
+        <div class="stat"><div class="label">Rejected (Base)</div><div class="val" id="rejectedStat">0</div></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 12px;">Submit New Expense</h3>
+        <form onsubmit="submitExpense(event)">
+          <div class="field-grid">
+            <div>
+              <label>Title</label>
+              <input id="expTitle" required placeholder="Client flight ticket" />
+            </div>
+            <div>
+              <label>Category</label>
+              <select id="expCategory">
+                <option>Travel</option>
+                <option>Software</option>
+                <option>Meals</option>
+                <option>Supplies</option>
+                <option>Other</option>
+              </select>
+            </div>
+            <div>
+              <label>Amount</label>
+              <input id="expAmount" type="number" step="0.01" min="0.01" required placeholder="125.00" />
+            </div>
+            <div>
+              <label>Currency</label>
+              <select id="expCurrency">
+                <option value="USD">USD ($)</option>
+                <option value="INR">INR (₹)</option>
+                <option value="GBP">GBP (£)</option>
+                <option value="JPY">JPY (¥)</option>
+                <option value="CNY">CNY (CN¥)</option>
+                <option value="EUR">EUR (€)</option>
+              </select>
+            </div>
+            <div>
+              <label>Date</label>
+              <input id="expDate" type="date" required />
+            </div>
+          </div>
+          <div style="margin-top:10px;">
+            <label>Receipt Note (optional)</label>
+            <input id="expNote" placeholder="Invoice #409 / vendor details" />
+          </div>
+          <div style="margin-top:12px;">
+            <button type="submit">Submit Expense</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+          <h3 style="margin:0;">Expenses & Audit Trail</h3>
+          <div class="row">
+            <select id="filterCategory" onchange="loadExpenses()" style="width:auto;">
+              <option value="All">All Categories</option>
+              <option>Travel</option>
+              <option>Software</option>
+              <option>Meals</option>
+              <option>Supplies</option>
+              <option>Other</option>
+            </select>
+            <select id="filterStatus" onchange="loadExpenses()" style="width:auto;">
+              <option value="All">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+            </select>
+            <button class="ghost" onclick="exportCsv()">Export CSV</button>
+          </div>
+        </div>
+        <div id="expensesList"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let token = localStorage.getItem("opsflow_token") || "";
+    let currentUser = null;
+
+    document.getElementById("expDate").valueAsDate = new Date();
+
+    function baseUrl() {
+      return document.getElementById("apiUrl").value.trim().replace(/\/+$/, "");
+    }
+
+    function formatMoney(amount, currency = "USD") {
+      const code = (currency || "USD").toUpperCase();
+      const zeroDecimal = code === "JPY";
+      try {
+        return new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: code,
+          currencyDisplay: code === "CNY" ? "code" : "symbol",
+          minimumFractionDigits: zeroDecimal ? 0 : 2,
+          maximumFractionDigits: zeroDecimal ? 0 : 2,
+        }).format(Number(amount || 0));
+      } catch {
+        return `${code} ${Number(amount || 0).toFixed(zeroDecimal ? 0 : 2)}`;
+      }
+    }
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3400);
+    }
+
+    function switchAuthTab(tab) {
+      const isLogin = tab === "login";
+      document.getElementById("tabLogin").classList.toggle("active", isLogin);
+      document.getElementById("tabRegister").classList.toggle("active", !isLogin);
+      document.getElementById("loginForm").classList.toggle("hidden", !isLogin);
+      document.getElementById("registerForm").classList.toggle("hidden", isLogin);
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+
+      const res = await fetch(`${baseUrl()}${path}`, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+      return data;
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      try {
+        const data = await apiFetch("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: document.getElementById("loginEmail").value,
+            password: document.getElementById("loginPassword").value,
+          }),
+        });
+        setSession(data);
+      } catch (err) { toast(err.message); }
+    }
+
+    async function handleRegister(e) {
+      e.preventDefault();
+      try {
+        const data = await apiFetch("/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            name: document.getElementById("regName").value,
+            email: document.getElementById("regEmail").value,
+            password: document.getElementById("regPassword").value,
+          }),
+        });
+        setSession(data);
+      } catch (err) { toast(err.message); }
+    }
+
+    function setSession(data) {
+      token = data.access_token;
+      currentUser = data.user;
+      localStorage.setItem("opsflow_token", token);
+      document.getElementById("authSection").classList.add("hidden");
+      document.getElementById("appSection").classList.remove("hidden");
+      document.getElementById("logoutBtn").classList.remove("hidden");
+      document.getElementById("userName").textContent = currentUser.name;
+      document.getElementById("userEmail").textContent = currentUser.email;
+      const badge = document.getElementById("userRoleBadge");
+      badge.textContent = currentUser.role;
+      badge.className = `badge ${currentUser.role === "manager" ? "approved" : "pending"}`;
+      refreshAll();
+    }
+
+    function logout() {
+      token = "";
+      currentUser = null;
+      localStorage.removeItem("opsflow_token");
+      document.getElementById("appSection").classList.add("hidden");
+      document.getElementById("logoutBtn").classList.add("hidden");
+      document.getElementById("authSection").classList.remove("hidden");
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadSummary(), loadExpenses()]);
+    }
+
+    async function loadSummary() {
+      const s = await apiFetch("/summary");
+      document.getElementById("pendingStat").textContent = `${s.pending_count} (${formatMoney(s.pending_total, "USD")})`;
+      document.getElementById("approvedStat").textContent = `${s.approved_count} (${formatMoney(s.approved_total, "USD")})`;
+      document.getElementById("rejectedStat").textContent = `${s.rejected_count} (${formatMoney(s.rejected_total, "USD")})`;
+    }
+
+    async function submitExpense(e) {
+      e.preventDefault();
+      try {
+        await apiFetch("/expenses", {
+          method: "POST",
+          body: JSON.stringify({
+            title: document.getElementById("expTitle").value,
+            category: document.getElementById("expCategory").value,
+            amount: parseFloat(document.getElementById("expAmount").value),
+            currency: document.getElementById("expCurrency").value,
+            expense_date: document.getElementById("expDate").value,
+            receipt_note: document.getElementById("expNote").value,
+          }),
+        });
+        e.target.reset();
+        document.getElementById("expCurrency").value = "USD";
+        document.getElementById("expDate").valueAsDate = new Date();
+        toast("Expense submitted.");
+        refreshAll();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function loadExpenses() {
+      const cat = document.getElementById("filterCategory").value;
+      const st = document.getElementById("filterStatus").value;
+      const params = new URLSearchParams();
+      if (cat !== "All") params.set("category", cat);
+      if (st !== "All") params.set("status", st);
+
+      const items = await apiFetch(`/expenses?${params.toString()}`);
+      const container = document.getElementById("expensesList");
+      if (!items.length) {
+        container.innerHTML = `<div class="sub">No expenses match the current filter.</div>`;
+        return;
+      }
+
+      container.innerHTML = items.map(item => {
+        const canDecide = currentUser.role === "manager" && item.status === "pending" && item.user_id !== currentUser.id;
+        const currency = item.currency || "USD";
+        const baseCurrency = item.base_currency || "USD";
+        const fxNote = currency !== baseCurrency && typeof item.amount_in_base === "number"
+          ? ` • ~${formatMoney(item.amount_in_base, baseCurrency)} (rate ${item.fx_rate_used})`
+          : "";
+
+        const logs = (item.audit_logs || []).map(l =>
+          `<div>• <strong>${l.action}</strong> by ${escapeHtml(l.actor_name)}${l.comment ? ` — "${escapeHtml(l.comment)}"` : ""}</div>`
+        ).join("");
+
+        return `
+          <div class="expense-item">
+            <div class="expense-head">
+              <div>
+                <strong>#${item.id} ${escapeHtml(item.title)}</strong>
+                <span class="badge ${item.status}">${item.status}</span>
+                <div class="sub">${item.category} • ${formatMoney(item.amount, currency)}${fxNote} • ${item.expense_date} • Submitted by ${escapeHtml(item.owner_name)}</div>
+                ${item.receipt_note ? `<div class="sub">Note: ${escapeHtml(item.receipt_note)}</div>` : ""}
+              </div>
+              ${canDecide ? `
+                <div class="row">
+                  <input id="comment-${item.id}" placeholder="Optional comment" style="width:180px;" />
+                  <button class="ok" onclick="decide(${item.id}, 'approved')">Approve</button>
+                  <button class="bad" onclick="decide(${item.id}, 'rejected')">Reject</button>
+                </div>
+              ` : ""}
+            </div>
+            <div class="audit">${logs || "No audit logs yet."}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function decide(id, decision) {
+      const commentEl = document.getElementById(`comment-${id}`);
+      try {
+        await apiFetch(`/expenses/${id}/decision`, {
+          method: "POST",
+          body: JSON.stringify({ decision, comment: commentEl ? commentEl.value : "" }),
+        });
+        toast(`Expense #${id} ${decision}.`);
+        refreshAll();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function exportCsv() {
+      const cat = document.getElementById("filterCategory").value;
+      const st = document.getElementById("filterStatus").value;
+      const params = new URLSearchParams();
+      if (cat !== "All") params.set("category", cat);
+      if (st !== "All") params.set("status", st);
+
+      const res = await fetch(`${baseUrl()}/expenses/export?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return toast("CSV export failed.");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "opsflow_expenses.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    (async function init() {
+      if (!token) return;
+      try {
+        const me = await apiFetch("/auth/me");
+        setSession({ access_token: token, user: me });
+      } catch {
+        logout();
+      }
+    })();
+  </script>
+</body>
+</html>

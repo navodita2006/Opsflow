@@ -1,0 +1,18 @@
+# Python / virtual environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+venv/
+backend/venv/
+.venv/
+
+# Local DB & secrets
+.env
+*.db
+*.sqlite3
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
