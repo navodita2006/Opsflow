@@ -1,9 +1,16 @@
 import csv
 import io
 import os
+from pathlib import Path
 from typing import Optional
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+except ImportError:
+    pass
+
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -31,7 +38,6 @@ from schemas import (
     UserRegister,
 )
 
-load_dotenv()
 Base.metadata.create_all(bind=engine)
 
 BASE_CURRENCY = os.getenv("BASE_CURRENCY", "USD").upper()
@@ -62,9 +68,9 @@ def seed_demo_users() -> None:
     if os.getenv("SEED_DEMO_USERS", "false").lower() != "true":
         return
 
-    mgr_email = os.getenv("DEMO_MANAGER_EMAIL", "manager@opsflow.local").lower()
+    mgr_email = os.getenv("DEMO_MANAGER_EMAIL", "manager@opsflow.example").lower()
     mgr_pass = os.getenv("DEMO_MANAGER_PASSWORD", "Manager123!")
-    emp_email = os.getenv("DEMO_EMPLOYEE_EMAIL", "employee@opsflow.local").lower()
+    emp_email = os.getenv("DEMO_EMPLOYEE_EMAIL", "employee@opsflow.example").lower()
     emp_pass = os.getenv("DEMO_EMPLOYEE_PASSWORD", "Employee123!")
 
     db = SessionLocal()
@@ -256,178 +262,4 @@ def create_expense(
         expense_id=expense.id,
         actor_id=current_user.id,
         action="submitted",
-        comment=f"Expense submitted ({amount:.2f} {currency} -> {amount_in_base:.2f} {base_currency}).",
-    )
-    db.add(log)
-    db.commit()
-
-    fresh = (
-        db.query(Expense)
-        .options(joinedload(Expense.owner), joinedload(Expense.audit_logs).joinedload(AuditLog.actor))
-        .filter(Expense.id == expense.id)
-        .first()
-    )
-    return serialize_expense(fresh)
-
-
-@app.get("/expenses/export")
-def export_expenses_csv(
-    category: Optional[str] = Query(None),
-    status_filter: Optional[str] = Query(None, alias="status"),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    query = db.query(Expense).options(joinedload(Expense.owner))
-    if current_user.role != "manager":
-        query = query.filter(Expense.user_id == current_user.id)
-    if category and category != "All":
-        query = query.filter(Expense.category == category)
-    if status_filter and status_filter != "All":
-        query = query.filter(Expense.status == status_filter)
-
-    rows = query.order_by(Expense.created_at.desc()).all()
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "ID",
-        "Employee",
-        "Email",
-        "Title",
-        "Category",
-        "Amount",
-        "Currency",
-        "FX Rate",
-        f"Amount ({BASE_CURRENCY})",
-        "Date",
-        "Status",
-        "Receipt Note",
-    ])
-    for r in rows:
-        currency = getattr(r, "currency", "USD") or "USD"
-        fx_rate = getattr(r, "fx_rate_used", 1.0)
-        amt_base = getattr(r, "amount_in_base", r.amount)
-        writer.writerow([
-            r.id,
-            r.owner.name,
-            r.owner.email,
-            r.title,
-            r.category,
-            f"{r.amount:.2f}",
-            currency,
-            fx_rate,
-            f"{amt_base:.2f}",
-            r.expense_date,
-            r.status,
-            r.receipt_note or "",
-        ])
-
-    output.seek(0)
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=opsflow_expenses.csv"},
-    )
-
-
-@app.get("/expenses", response_model=list[ExpenseOut])
-def list_expenses(
-    category: Optional[str] = Query(None),
-    status_filter: Optional[str] = Query(None, alias="status"),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    query = db.query(Expense).options(
-        joinedload(Expense.owner),
-        joinedload(Expense.audit_logs).joinedload(AuditLog.actor),
-    )
-
-    if current_user.role != "manager":
-        query = query.filter(Expense.user_id == current_user.id)
-
-    if category and category != "All":
-        query = query.filter(Expense.category == category)
-
-    if status_filter and status_filter != "All":
-        query = query.filter(Expense.status == status_filter)
-
-    rows = query.order_by(Expense.created_at.desc()).all()
-    return [serialize_expense(r) for r in rows]
-
-
-@app.post("/expenses/{expense_id}/decision", response_model=ExpenseOut)
-def decide_expense(
-    expense_id: int,
-    payload: ExpenseDecision,
-    db: Session = Depends(get_db),
-    manager: User = Depends(require_manager),
-):
-    expense = (
-        db.query(Expense)
-        .options(joinedload(Expense.owner), joinedload(Expense.audit_logs).joinedload(AuditLog.actor))
-        .filter(Expense.id == expense_id)
-        .first()
-    )
-    if not expense:
-        raise HTTPException(status_code=404, detail="Expense not found.")
-
-    if expense.user_id == manager.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You cannot approve or reject your own expense.",
-        )
-
-    if expense.status != "pending":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Expense is already {expense.status} and cannot be modified.",
-        )
-
-    expense.status = payload.decision
-    log = AuditLog(
-        expense_id=expense.id,
-        actor_id=manager.id,
-        action=payload.decision,
-        comment=(payload.comment or f"Marked as {payload.decision}.").strip(),
-    )
-    db.add(log)
-    db.commit()
-
-    fresh = (
-        db.query(Expense)
-        .options(joinedload(Expense.owner), joinedload(Expense.audit_logs).joinedload(AuditLog.actor))
-        .filter(Expense.id == expense.id)
-        .first()
-    )
-    return serialize_expense(fresh)
-
-
-@app.get("/summary", response_model=SummaryOut)
-def get_summary(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    query = db.query(Expense)
-    if current_user.role != "manager":
-        query = query.filter(Expense.user_id == current_user.id)
-
-    rows = query.all()
-    buckets = {
-        "pending": {"count": 0, "total": 0.0},
-        "approved": {"count": 0, "total": 0.0},
-        "rejected": {"count": 0, "total": 0.0},
-    }
-    for exp in rows:
-        if exp.status in buckets:
-            buckets[exp.status]["count"] += 1
-            val = getattr(exp, "amount_in_base", None)
-            buckets[exp.status]["total"] += exp.amount if val is None else val
-
-    return SummaryOut(
-        pending_count=buckets["pending"]["count"],
-        pending_total=round(buckets["pending"]["total"], 2),
-        approved_count=buckets["approved"]["count"],
-        approved_total=round(buckets["approved"]["total"], 2),
-        rejected_count=buckets["rejected"]["count"],
-        rejected_total=round(buckets["rejected"]["total"], 2),
     )

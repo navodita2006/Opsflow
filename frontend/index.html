@@ -120,7 +120,7 @@
       <form id="loginForm" onsubmit="handleLogin(event)">
         <div style="margin-bottom:10px;">
           <label>Email</label>
-          <input id="loginEmail" type="email" required placeholder="employee@opsflow.local" />
+          <input id="loginEmail" type="email" required placeholder="employee@opsflow.example" />
         </div>
         <div style="margin-bottom:12px;">
           <label>Password</label>
@@ -283,16 +283,25 @@
     }
 
     async function apiFetch(path, options = {}) {
-      const headers = { ...(options.headers || {}) };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+     const headers = { ...(options.headers || {}) };
+     if (token) headers["Authorization"] = `Bearer ${token}`;
+     if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
 
-      const res = await fetch(`${baseUrl()}${path}`, { ...options, headers });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
-      return data;
-    }
-
+     const res = await fetch(`${baseUrl()}${path}`, { ...options, headers });
+     const data = await res.json().catch(() => ({}));
+     if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+     if (typeof data.detail === "string") {
+      msg = data.detail;
+      } else if (Array.isArray(data.detail)) {
+      msg = data.detail.map(e => e.msg || JSON.stringify(e)).join("; ");
+     } else if (data.detail) {
+      msg = JSON.stringify(data.detail);
+     }
+     throw new Error(msg);
+     }
+     return data;
+    }    
     async function handleLogin(e) {
       e.preventDefault();
       try {
