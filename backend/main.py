@@ -262,15 +262,18 @@ def get_summary(
         query = query.filter(Expense.user_id == current_user.id)
 
     expenses = query.all()
-    pending = sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in expenses if e.status == "pending")
-    approved = sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in expenses if e.status == "approved")
-    rejected = sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in expenses if e.status == "rejected")
+    pending_items = [e for e in expenses if e.status == "pending"]
+    approved_items = [e for e in expenses if e.status == "approved"]
+    rejected_items = [e for e in expenses if e.status == "rejected"]
 
     return SummaryOut(
         base_currency=BASE_CURRENCY,
-        pending_total=round(pending, 2),
-        approved_total=round(approved, 2),
-        rejected_total=round(rejected, 2),
+        pending_total=round(sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in pending_items), 2),
+        approved_total=round(sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in approved_items), 2),
+        rejected_total=round(sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in rejected_items), 2),
+        pending_count=len(pending_items),
+        approved_count=len(approved_items),
+        rejected_count=len(rejected_items),
     )
 
 # --- Expense Routes ---
