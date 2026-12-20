@@ -230,6 +230,48 @@ def update_user_role(
     db.refresh(target)
     return UserOut.model_validate(target)
 
+@app.get("/expenses", response_model=list[ExpenseOut])
+def list_expenses(
+    category: Optional[str] = Query(default=None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = db.query(Expense).options(
+        joinedload(Expense.owner),
+        joinedload(Expense.audit_logs).joinedload(AuditLog.actor),
+    )
+    if current_user.role != "manager":
+        query = query.filter(Expense.user_id == current_user.id)
+    if category:
+        query = query.filter(Expense.category == category)
+    if status_filter:
+        query = query.filter(Expense.status == status_filter)
+
+    expenses = query.order_by(Expense.created_at.desc()).all()
+    return [serialize_expense(exp) for exp in expenses]
+
+
+@app.get("/summary", response_model=SummaryOut)
+def get_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = db.query(Expense)
+    if current_user.role != "manager":
+        query = query.filter(Expense.user_id == current_user.id)
+
+    expenses = query.all()
+    pending = sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in expenses if e.status == "pending")
+    approved = sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in expenses if e.status == "approved")
+    rejected = sum((e.amount_in_base if e.amount_in_base is not None else e.amount) for e in expenses if e.status == "rejected")
+
+    return SummaryOut(
+        base_currency=BASE_CURRENCY,
+        pending_total=round(pending, 2),
+        approved_total=round(approved, 2),
+        rejected_total=round(rejected, 2),
+    )
 
 # --- Expense Routes ---
 @app.post("/expenses", response_model=ExpenseOut, status_code=status.HTTP_201_CREATED)
