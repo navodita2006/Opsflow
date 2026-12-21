@@ -277,7 +277,6 @@ def get_summary(
     )
 
 # --- Expense Routes ---
-# --- Expense Routes ---
 @app.post("/expenses", response_model=ExpenseOut, status_code=status.HTTP_201_CREATED)
 def create_expense(
     payload: ExpenseCreate,
@@ -368,3 +367,71 @@ def decide_expense(
         .first()
     )
     return serialize_expense(refreshed)
+
+    refreshed = (
+        db.query(Expense)
+        .options(
+            joinedload(Expense.owner),
+            joinedload(Expense.audit_logs).joinedload(AuditLog.actor),
+        )
+        .filter(Expense.id == expense.id)
+        .first()
+    )
+    return serialize_expense(refreshed)
+
+
+@app.get("/expenses/export")
+def export_expenses_csv(
+    category: Optional[str] = Query(default=None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = db.query(Expense).options(joinedload(Expense.owner))
+    if current_user.role != "manager":
+        query = query.filter(Expense.user_id == current_user.id)
+    if category:
+        query = query.filter(Expense.category == category)
+    if status_filter:
+        query = query.filter(Expense.status == status_filter)
+
+    expenses = query.order_by(Expense.created_at.desc()).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "id",
+        "title",
+        "category",
+        "amount",
+        "currency",
+        "base_currency",
+        "amount_in_base",
+        "expense_date",
+        "status",
+        "owner_name",
+        "owner_email",
+        "receipt_note",
+    ])
+    for exp in expenses:
+        writer.writerow([
+            exp.id,
+            exp.title,
+            exp.category,
+            round(exp.amount, 2),
+            getattr(exp, "currency", "USD") or "USD",
+            getattr(exp, "base_currency", BASE_CURRENCY) or BASE_CURRENCY,
+            round(exp.amount_in_base if exp.amount_in_base is not None else exp.amount, 2),
+            exp.expense_date,
+            exp.status,
+            exp.owner.name if exp.owner else "",
+            exp.owner.email if exp.owner else "",
+            exp.receipt_note or "",
+        ])
+
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="opsflow_expenses.csv"'},
+    )
