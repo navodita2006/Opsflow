@@ -308,3 +308,17 @@ def create_expense(
         actor_id=current_user.id,
         action="submitted",
     )
+    db.add(log)
+    db.commit()
+    db.refresh(expense)
+
+    expense = (
+        db.query(Expense)
+        .options(
+            joinedload(Expense.owner),
+            joinedload(Expense.audit_logs).joinedload(AuditLog.actor),
+        )
+        .filter(Expense.id == expense.id)
+        .first()
+    )
+    return serialize_expense(expense)
