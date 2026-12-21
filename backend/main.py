@@ -277,6 +277,7 @@ def get_summary(
     )
 
 # --- Expense Routes ---
+# --- Expense Routes ---
 @app.post("/expenses", response_model=ExpenseOut, status_code=status.HTTP_201_CREATED)
 def create_expense(
     payload: ExpenseCreate,
@@ -312,7 +313,7 @@ def create_expense(
     db.commit()
     db.refresh(expense)
 
-    expense = (
+    created = (
         db.query(Expense)
         .options(
             joinedload(Expense.owner),
@@ -321,4 +322,49 @@ def create_expense(
         .filter(Expense.id == expense.id)
         .first()
     )
-    return serialize_expense(expense)
+    return serialize_expense(created)
+
+
+@app.post("/expenses/{expense_id}/decision", response_model=ExpenseOut)
+def decide_expense(
+    expense_id: int,
+    payload: ExpenseDecision,
+    db: Session = Depends(get_db),
+    manager: User = Depends(require_manager),
+):
+    expense = (
+        db.query(Expense)
+        .options(
+            joinedload(Expense.owner),
+            joinedload(Expense.audit_logs).joinedload(AuditLog.actor),
+        )
+        .filter(Expense.id == expense_id)
+        .first()
+    )
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found.")
+
+    decision = payload.decision.lower()
+    if decision not in {"approved", "rejected"}:
+        raise HTTPException(status_code=400, detail="Decision must be approved or rejected.")
+
+    expense.status = decision
+    log = AuditLog(
+        expense_id=expense.id,
+        actor_id=manager.id,
+        action=decision,
+        comment=(payload.comment or "").strip(),
+    )
+    db.add(log)
+    db.commit()
+
+    refreshed = (
+        db.query(Expense)
+        .options(
+            joinedload(Expense.owner),
+            joinedload(Expense.audit_logs).joinedload(AuditLog.actor),
+        )
+        .filter(Expense.id == expense.id)
+        .first()
+    )
+    return serialize_expense(refreshed)
